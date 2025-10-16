@@ -1,65 +1,45 @@
-import { spawn, ChildProcess, execSync } from "child_process";
+import { ChildProcess, spawn } from "child_process";
 import path from "path";
 
-import vscode from "vscode";
-import { attach, NeovimClient } from "neovim";
+import { attach, findNvim, NeovimClient } from "neovim";
+import vscode, { Disposable, ExtensionKind, Range, window, type ExtensionContext } from "vscode";
 // eslint-disable-next-line import/no-extraneous-dependencies
-import { createLogger, transports as loggerTransports } from "winston";
+import { transports as loggerTransports, createLogger as winstonCreateLogger } from "winston";
 
-import { HighlightConfiguration } from "./highlight_provider";
-import { CommandsController } from "./commands_controller";
-import { ModeManager } from "./mode_manager";
+import actions from "./actions";
 import { BufferManager } from "./buffer_manager";
-import { TypingManager } from "./typing_manager";
+import { CommandLineManager } from "./cmdline_manager";
+import { CommandsController } from "./commands_controller";
+import { config } from "./config";
+import { NVIM_MIN_VERSION } from "./constants";
 import { CursorManager } from "./cursor_manager";
-import { Logger, LogLevel } from "./logger";
 import { DocumentChangeManager } from "./document_change_manager";
-import {
-    NeovimCommandProcessable,
-    NeovimExtensionRequestProcessable,
-    NeovimRangeCommandProcessable,
-    NeovimRedrawProcessable,
-} from "./neovim_events_processable";
-import { CommandLineManager } from "./command_line_manager";
-import { StatusLineManager } from "./status_line_manager";
+import { eventBus } from "./eventBus";
 import { HighlightManager } from "./highlight_manager";
-import { CustomCommandsManager } from "./custom_commands_manager";
-import { findLastEvent } from "./utils";
-import { MutlilineMessagesManager } from "./multiline_messages_manager";
+import { createLogger } from "./logger";
+import { MessagesManager } from "./messages_manager";
+import { ModeManager } from "./mode_manager";
+import { StatusLineManager } from "./status_line_manager";
+import { TypingManager } from "./typing_manager";
+import { disposeAll, findLastEvent, VSCodeContext, wslpath } from "./utils";
+import { ViewportManager } from "./viewport_manager";
 
 interface RequestResponse {
     send(resp: unknown, isError?: boolean): void;
 }
 
-export interface ControllerSettings {
-    neovimPath: string;
-    extensionPath: string;
-    highlightsConfiguration: HighlightConfiguration;
-    mouseSelection: boolean;
-    useWsl: boolean;
-    customInitFile: string;
-    neovimViewportWidth: number;
-    neovimViewportHeight: number;
-    textDecorationsAtTop: boolean;
-    revealCursorScrollLine: boolean;
-    logConf: {
-        level: "none" | "error" | "warn" | "debug";
-        logPath: string;
-        outputToConsole: boolean;
-    };
+const logger = createLogger("MainController");
+
+interface VSCodeActionOptions {
+    args?: any[];
+    range?: Range | [number, number] | [number, number, number, number];
+    restore_selection?: boolean;
+    callback?: string;
 }
 
-const LOG_PREFIX = "MainController";
-
 export class MainController implements vscode.Disposable {
-    // to not deal with screenrow positioning, we set height to high value and scrolloff to value / 2. so screenrow will be always constant
-    // big scrolloff is needed to make sure that editor visible space will be always within virtual vim boundaries, regardless of current
-    // cursor positioning
-    private NEOVIM_WIN_HEIGHT = 201;
-    private NEOVIM_WIN_WIDTH = 1000;
-
-    private nvimProc: ChildProcess;
-    private client: NeovimClient;
+    private nvimProc!: ChildProcess;
+    public client!: NeovimClient;
 
     private disposables: vscode.Disposable[] = [];
 
@@ -69,165 +49,98 @@ export class MainController implements vscode.Disposable {
      */
     private currentRedrawBatch: [string, ...unknown[]][] = [];
 
-    private logger!: Logger;
-    private settings: ControllerSettings;
-    private modeManager!: ModeManager;
-    private bufferManager!: BufferManager;
-    private changeManager!: DocumentChangeManager;
-    private typingManager!: TypingManager;
-    private cursorManager!: CursorManager;
-    private commandsController!: CommandsController;
-    private commandLineManager!: CommandLineManager;
-    private statusLineManager!: StatusLineManager;
-    private highlightManager!: HighlightManager;
-    private customCommandsManager!: CustomCommandsManager;
-    private multilineMessagesManager!: MutlilineMessagesManager;
+    public modeManager!: ModeManager;
+    public bufferManager!: BufferManager;
+    public changeManager!: DocumentChangeManager;
+    public typingManager!: TypingManager;
+    public cursorManager!: CursorManager;
+    public commandsController!: CommandsController;
+    public commandLineManager!: CommandLineManager;
+    public statusLineManager!: StatusLineManager;
+    public highlightManager!: HighlightManager;
+    public messagesManager!: MessagesManager;
+    public viewportManager!: ViewportManager;
 
-    public constructor(settings: ControllerSettings) {
-        this.settings = settings;
-        this.NEOVIM_WIN_HEIGHT = settings.neovimViewportHeight;
-        this.NEOVIM_WIN_WIDTH = settings.neovimViewportWidth;
-        if (!settings.neovimPath) {
-            throw new Error("Neovim path is not defined");
-        }
-        this.logger = new Logger(
-            LogLevel[settings.logConf.level],
-            settings.logConf.logPath,
-            settings.logConf.outputToConsole,
+    public constructor(private extContext: ExtensionContext) {}
+
+    public async init(): Promise<void> {
+        const [cmd, args] = this.buildSpawnArgs();
+        logger.info(`Starting nvim: ${cmd} ${args.join(" ")}`);
+        this.nvimProc = spawn(cmd, args);
+        this.disposables.push(
+            new Disposable(() => {
+                this.nvimProc.removeAllListeners();
+                this.nvimProc.kill();
+            }),
         );
-        this.disposables.push(this.logger);
-
-        let extensionPath = settings.extensionPath;
-        if (settings.useWsl) {
-            // execSync returns a newline character at the end
-            extensionPath = execSync(`C:\\Windows\\system32\\wsl.exe wslpath '${extensionPath}'`).toString().trim();
-        }
-
-        // These paths get called inside WSL, they must be POSIX paths (forward slashes)
-        const neovimSupportScriptPath = path.posix.join(extensionPath, "vim", "vscode-neovim.vim");
-        const neovimOptionScriptPath = path.posix.join(extensionPath, "vim", "vscode-options.vim");
-
-        const workspaceFolder = vscode.workspace.workspaceFolders;
-        const cwd = workspaceFolder && workspaceFolder.length ? workspaceFolder[0].uri.fsPath : "~";
-
-        const args = [
-            "-N",
-            "--embed",
-            // load options after user config
-            "-c",
-            `source ${neovimOptionScriptPath}`,
-            // load support script before user config (to allow to rebind keybindings/commands)
-            "--cmd",
-            `source ${neovimSupportScriptPath}`,
-            "-c",
-            `cd ${cwd}`,
-        ];
-        if (settings.useWsl) {
-            args.unshift(settings.neovimPath);
-        }
-        if (parseInt(process.env.NEOVIM_DEBUG || "", 10) === 1) {
-            args.push(
-                "-u",
-                "NONE",
-                "--listen",
-                `${process.env.NEOVIM_DEBUG_HOST || "127.0.0.1"}:${process.env.NEOVIM_DEBUG_PORT || 4000}`,
-            );
-        }
-        if (settings.customInitFile) {
-            args.push("-u", settings.customInitFile);
-        }
-        this.logger.debug(
-            `${LOG_PREFIX}: Spawning nvim, path: ${settings.neovimPath}, useWsl: ${
-                settings.useWsl
-            }, args: ${JSON.stringify(args)}`,
-        );
-        this.nvimProc = spawn(settings.useWsl ? "C:\\Windows\\system32\\wsl.exe" : settings.neovimPath, args, {});
-        this.nvimProc.on("close", (code) => {
-            this.logger.error(`${LOG_PREFIX}: Neovim exited with code: ${code}`);
+        const spawnPromise = new Promise<void>((resolve, reject) => {
+            this.nvimProc.once("spawn", () => resolve());
+            this.nvimProc.once("close", (code, signal) => reject(`Neovim exited: ${code} ${signal}`));
+            this.nvimProc.once("error", (err) => reject(`Neovim spawn error: ${err.message}`));
         });
-        this.nvimProc.on("error", (err) => {
-            this.logger.error(`${LOG_PREFIX}: Neovim spawn error: ${err.message}`);
-        });
-        this.logger.debug(`${LOG_PREFIX}: Attaching to neovim`);
+        await spawnPromise;
+        this.nvimProc.removeAllListeners();
+        this.nvimProc.on("close", (code, signal) => this._stop(`Neovim exited: ${code} ${signal}`));
+        this.nvimProc.on("error", (err) => this._stop(`Neovim spawn error: ${err.message}`));
+
+        logger.debug(`Attaching to neovim`);
         this.client = attach({
             proc: this.nvimProc,
             options: {
-                logger: createLogger({
+                logger: winstonCreateLogger({
                     transports: [new loggerTransports.Console()],
                     level: "error",
                     exitOnError: false,
                 }),
             },
         });
-    }
-
-    public async init(): Promise<void> {
-        this.logger.debug(`${LOG_PREFIX}: Init`);
-
-        this.logger.debug(`${LOG_PREFIX}: Attaching to neovim notifications`);
-        this.client.on("disconnect", () => {
-            this.logger.error(`${LOG_PREFIX}: Neovim was disconnected`);
-        });
-        this.client.on("notification", this.onNeovimNotification);
-        this.client.on("request", this.handleCustomRequest);
-
-        await this.client.setClientInfo("vscode-neovim", { major: 0, minor: 1, patch: 0 }, "embedder", {}, {});
-        await this.checkNeovimVersion();
-        const channel = await this.client.channelId;
-        await this.client.setVar("vscode_channel", channel);
-
-        this.commandsController = new CommandsController(this.client, this.settings.revealCursorScrollLine);
-        this.disposables.push(this.commandsController);
-
-        this.modeManager = new ModeManager(this.logger, this.client);
-        this.disposables.push(this.modeManager);
-
-        this.bufferManager = new BufferManager(this.logger, this.client, {
-            neovimViewportHeight: 201,
-            neovimViewportWidth: 1000,
-        });
-        this.disposables.push(this.bufferManager);
-
-        this.highlightManager = new HighlightManager(this.logger, this.bufferManager, {
-            highlight: this.settings.highlightsConfiguration,
-            viewportHeight: this.settings.neovimViewportHeight,
-            textDecorationsAtTop: this.settings.textDecorationsAtTop,
-        });
-        this.disposables.push(this.highlightManager);
-
-        this.changeManager = new DocumentChangeManager(this.logger, this.client, this.bufferManager, this.modeManager);
-        this.disposables.push(this.changeManager);
-
-        this.cursorManager = new CursorManager(
-            this.logger,
-            this.client,
-            this.modeManager,
-            this.bufferManager,
-            this.changeManager,
-            {
-                mouseSelectionEnabled: false,
-            },
+        this.disposables.push(
+            new Disposable(() => {
+                this.client.removeAllListeners();
+                this.client.quit();
+            }),
         );
-        this.disposables.push(this.cursorManager);
+        this.client.on("disconnect", () => this._stop(`Neovim was disconnected`));
+        this.client.on("notification", this.onNeovimNotification);
+        this.client.on("request", this.onNeovimRequest);
+        this.setClientInfo();
+        await this.setCurrentDir();
+        await this.client.setVar("vscode_channel", await this.client.channelId);
+        await this.client.setVar("vscode_nvim_min_version", NVIM_MIN_VERSION);
 
-        this.typingManager = new TypingManager(this.logger, this.client, this.modeManager, this.changeManager);
-        this.disposables.push(this.typingManager);
+        // This is an exception. Should avoid doing this.
+        Object.defineProperty(actions, "client", { get: () => this.client, configurable: true });
 
-        this.commandLineManager = new CommandLineManager(this.logger, this.client);
-        this.disposables.push(this.commandLineManager);
+        this.disposables.push(
+            vscode.commands.registerCommand("_getNeovimClient", () => this.client),
+            vscode.commands.registerCommand("vscode-neovim.lua", async (code: string | string[]) => {
+                const luaCode = typeof code === "string" ? code : code.join("\n");
+                if (!luaCode.length) {
+                    window.showWarningMessage("No lua code provided");
+                    return;
+                }
+                try {
+                    await this.client.lua(luaCode);
+                } catch (e) {
+                    logger.error(e instanceof Error ? e.message : e);
+                }
+            }),
+            (this.modeManager = new ModeManager()),
+            (this.typingManager = new TypingManager(this)),
+            (this.bufferManager = new BufferManager(this)),
+            (this.viewportManager = new ViewportManager(this)),
+            (this.cursorManager = new CursorManager(this)),
+            (this.commandsController = new CommandsController(this)),
+            (this.highlightManager = new HighlightManager(this)),
+            (this.changeManager = new DocumentChangeManager(this)),
+            (this.commandLineManager = new CommandLineManager(this)),
+            (this.statusLineManager = new StatusLineManager(this)),
+            (this.messagesManager = new MessagesManager(this)),
+        );
 
-        this.statusLineManager = new StatusLineManager(this.logger, this.client);
-        this.disposables.push(this.statusLineManager);
-
-        this.customCommandsManager = new CustomCommandsManager(this.logger);
-        this.disposables.push(this.customCommandsManager);
-
-        this.multilineMessagesManager = new MutlilineMessagesManager(this.logger);
-        this.disposables.push(this.multilineMessagesManager);
-
-        this.logger.debug(`${LOG_PREFIX}: UIAttach`);
+        logger.debug(`UIAttach`);
         // !Attach after setup of notifications, otherwise we can get blocking call and stuck
-        await this.client.uiAttach(this.NEOVIM_WIN_WIDTH, this.NEOVIM_WIN_HEIGHT, {
+        await this.client.uiAttach(config.neovimViewportWidth, 100, {
             rgb: true,
             // override: true,
             ext_cmdline: true,
@@ -237,185 +150,278 @@ export class MainController implements vscode.Disposable {
             ext_multigrid: true,
             ext_popupmenu: true,
             ext_tabline: true,
-            ext_wildmenu: true,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } as any);
+        });
 
-        await this.bufferManager.forceResync();
+        await this.bufferManager.forceSyncLayout();
 
-        await vscode.commands.executeCommand("setContext", "neovim.init", true);
-        this.logger.debug(`${LOG_PREFIX}: Init completed`);
+        await VSCodeContext.set("neovim.init", true);
+        await this.logNvimInfo(); // Do this _after_ UIAttach.
+        await this.validateNvimRuntime();
+        logger.debug(`Init completed`);
     }
 
-    public dispose(): void {
-        for (const d of this.disposables) {
-            d.dispose();
-        }
-        this.client.quit();
+    private _stop(msg: string) {
+        vscode.commands.executeCommand("vscode-neovim.stop");
+        vscode.window.showErrorMessage(msg, "Restart").then((value) => {
+            if (value === "Restart") vscode.commands.executeCommand("vscode-neovim.restart");
+        });
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    private onNeovimNotification = (method: string, events: [string, ...any[]]): void => {
-        // order matters here, modeManager should be processed first
-        const redrawManagers: NeovimRedrawProcessable[] = [
-            this.modeManager,
-            this.bufferManager,
-            this.cursorManager,
-            this.commandLineManager,
-            this.statusLineManager,
-            this.highlightManager,
-            this.multilineMessagesManager,
-        ];
-        const extensionCommandManagers: NeovimExtensionRequestProcessable[] = [
-            this.modeManager,
-            this.changeManager,
-            this.commandsController,
-            this.bufferManager,
-            this.highlightManager,
-            this.cursorManager,
-        ];
-        const vscodeComandManagers: NeovimCommandProcessable[] = [this.customCommandsManager];
-        const vscodeRangeCommandManagers: NeovimRangeCommandProcessable[] = [this.cursorManager];
-
-        if (method === "vscode-command") {
-            const [vscodeCommand, commandArgs] = events as [string, unknown[]];
-            vscodeComandManagers.forEach(async (m) => {
-                try {
-                    await m.handleVSCodeCommand(
-                        vscodeCommand,
-                        Array.isArray(commandArgs) ? commandArgs : [commandArgs],
-                    );
-                } catch (e) {
-                    this.logger.error(
-                        `${vscodeCommand} failed, args: ${JSON.stringify(commandArgs)} error: ${e.message}`,
-                    );
-                }
-            });
-            return;
-        }
-        if (method === "vscode-range-command") {
-            const [vscodeCommand, line1, line2, pos1, pos2, leaveSelection, args] = events;
-            vscodeRangeCommandManagers.forEach((m) => {
-                try {
-                    m.handleVSCodeRangeCommand(
-                        vscodeCommand,
-                        line1,
-                        line2,
-                        pos1,
-                        pos2,
-                        !!leaveSelection,
-                        Array.isArray(args) ? args : [args],
-                    );
-                } catch (e) {
-                    this.logger.error(
-                        `${vscodeCommand} failed, range: [${line1}, ${line2}, ${pos1}, ${pos2}] args: ${JSON.stringify(
-                            args,
-                        )} error: ${e.message}`,
-                    );
-                }
-            });
-            return;
-        }
-        if (method === "vscode-neovim") {
-            const [command, args] = events;
-            extensionCommandManagers.forEach((m) => {
-                try {
-                    m.handleExtensionRequest(command, args);
-                } catch (e) {
-                    this.logger.error(`${command} failed, args: ${JSON.stringify(args)} error: ${e.message}`);
-                }
-            });
-            return;
-        }
-        if (method !== "redraw") {
-            return;
+    private buildSpawnArgs(): [string, string[]] {
+        let extensionPath = this.extContext.extensionPath.replace(/\\/g, "\\\\");
+        if (config.useWsl) {
+            extensionPath = wslpath(extensionPath);
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const redrawEvents = events as [string, ...any[]][];
-        const hasFlush = findLastEvent("flush", events);
+        // These paths get called inside WSL, they must be POSIX paths (forward slashes)
+        const neovimPreScriptPath = path.posix.join(extensionPath, "runtime", "vscode-neovim.vim");
 
-        if (hasFlush) {
-            const batch = [...this.currentRedrawBatch.splice(0), ...redrawEvents];
-            redrawManagers.forEach((m) => m.handleRedrawBatch(batch));
-        } else {
-            this.currentRedrawBatch.push(...redrawEvents);
+        const args = [];
+
+        if (config.useWsl) {
+            args.push("C:\\Windows\\system32\\wsl.exe");
+            if (config.wslDistribution.length) {
+                args.push("-d", config.wslDistribution);
+            }
+        }
+
+        let neovimPath = config.neovimPath;
+        // Only try to find nvim if the path is the default one
+        // And if we are not using WSL
+        if (neovimPath === "nvim" && !config.useWsl) {
+            const nvimResult = findNvim({ minVersion: NVIM_MIN_VERSION });
+            logger.debug("Find nvim result: ", nvimResult);
+            const matched = nvimResult.matches.find((match) => !match.error);
+            if (!matched) {
+                throw new Error("Unable to find a suitable neovim executable. Please check your neovim installation.");
+            }
+            neovimPath = matched.path;
+        }
+
+        args.push(
+            neovimPath,
+            "-N",
+            "--embed",
+            // Initialize vscode neovim modules
+            "--cmd",
+            `source ${neovimPreScriptPath}`,
+        );
+
+        if (parseInt(process.env.NEOVIM_DEBUG || "", 10) === 1) {
+            args.push(
+                "-u",
+                "NONE",
+                "--listen",
+                `${process.env.NEOVIM_DEBUG_HOST || "127.0.0.1"}:${process.env.NEOVIM_DEBUG_PORT || 4000}`,
+            );
+        }
+
+        if (config.clean) {
+            args.push("--clean");
+        }
+        // #1162
+        if (!config.clean && config.neovimInitPath) {
+            args.push("-u", config.neovimInitPath);
+        }
+        if (config.NVIM_APPNAME) {
+            process.env.NVIM_APPNAME = config.NVIM_APPNAME;
+            if (config.useWsl) {
+                /*
+                 * `/u` flag indicates the value should only be included when invoking WSL from Win32.
+                 * https://devblogs.microsoft.com/commandline/share-environment-vars-between-wsl-and-windows/#u
+                 */
+                process.env.WSLENV = "NVIM_APPNAME/u";
+            }
+        }
+        return [args[0], args.slice(1)];
+    }
+
+    private async runAction(action: string, options: Omit<VSCodeActionOptions, "callback">): Promise<any> {
+        const editor = vscode.window.activeTextEditor;
+        if (editor) await this.cursorManager.waitForCursorUpdate(editor);
+        if (editor && options.range) {
+            const doc = editor.document;
+            const prevSelections = editor.selections;
+            const range = options.range;
+            let targetRange: Range;
+            if (Array.isArray(range)) {
+                if (range.length === 2) {
+                    const startLine = Math.max(0, range[0]);
+                    const endLine = Math.min(editor.document.lineCount - 1, range[1]);
+                    targetRange = new Range(doc.lineAt(startLine).range.start, doc.lineAt(endLine).range.end);
+                } else {
+                    targetRange = new Range(...range);
+                }
+            } else {
+                targetRange = new Range(range.start.line, range.start.character, range.end.line, range.end.character);
+            }
+            targetRange = doc.validateRange(targetRange);
+            editor.selections = [new vscode.Selection(targetRange.start, targetRange.end)];
+            const res = await actions.run(action, ...(options.args || []));
+            if (options.restore_selection !== false) {
+                editor.selections = prevSelections;
+            }
+            return res;
+        }
+        return actions.run(action, ...(options.args || []));
+    }
+
+    private onNeovimNotification = async (method: string, events: [string, ...any[]]) => {
+        switch (method) {
+            case "vscode-action": {
+                const action = events[0];
+                let options = events[1] as VSCodeActionOptions | [];
+                if (Array.isArray(options)) options = {}; // empty lua table
+
+                const callbackId = options.callback;
+                if (callbackId) {
+                    this.client.handleRequest("vscode-action", events, {
+                        send: (resp: any, isError?: boolean): void => {
+                            this.client.executeLua('require"vscode.api".invoke_callback(...)', [
+                                callbackId,
+                                resp,
+                                !!isError,
+                            ]);
+                        },
+                    });
+                } else {
+                    try {
+                        await this.runAction(action, options);
+                    } catch (err) {
+                        const errMsg = err instanceof Error ? err.message : err;
+                        logger.error("Error on notification: ", errMsg);
+                    }
+                }
+                break;
+            }
+            case "vscode-neovim": {
+                const [command, args] = events;
+                eventBus.fire(command as any, args);
+                break;
+            }
+            case "redraw": {
+                const redrawEvents = events as [string, ...any[]][];
+                const hasFlush = findLastEvent("flush", events);
+                // nvim will send us a 'flush' event when we should persist the updates to the editor.
+                // Until that point, we should disregard all events
+                // https://neovim.io/doc/user/ui.html
+                if (hasFlush) {
+                    const batch = [...this.currentRedrawBatch.splice(0), ...redrawEvents];
+                    // Send out the flush events in order. Nvim insists we handle the events in order.
+                    // From the nvim UI docs: "Events must be handled in-order. Nvim sends a "flush" event when it has
+                    // completed a redraw of the entire screen (so all windows have a consistent view of buffer state, options,
+                    // etc.)."
+                    //
+                    // NOTE: some of the listeners for `redraw` event will kick off asynchronous tasks, which may
+                    //       cause out-of-order execution. Ideally, this should be avoided, but it is not always
+                    //       possible. At minimum, listeners should ensure that their `redraw` events complete fully
+                    //       before they process `flush-redraw`.
+                    batch.forEach((batchItem) => {
+                        const eventData = {
+                            name: batchItem[0],
+                            args: batchItem.slice(1),
+                        } as any;
+
+                        eventBus.fire("redraw", eventData);
+                    });
+
+                    // Events are processed in order, so we will send a flush event
+                    // once all the redraws have been sent
+                    eventBus.fire("flush-redraw", []);
+                } else {
+                    this.currentRedrawBatch.push(...redrawEvents);
+                }
+            }
         }
     };
 
-    private handleCustomRequest = async (
-        eventName: string,
-        eventArgs: [string, ...unknown[]],
+    private onNeovimRequest = async (
+        method: string,
+        requestArgs: [string, ...any[]],
         response: RequestResponse,
     ): Promise<void> => {
-        const extensionCommandManagers: NeovimExtensionRequestProcessable[] = [
-            this.modeManager,
-            this.changeManager,
-            this.commandsController,
-            this.bufferManager,
-            this.highlightManager,
-            this.cursorManager,
-        ];
-        const vscodeCommandManagers: NeovimCommandProcessable[] = [this.customCommandsManager];
-        const vscodeRangeCommandManagers: NeovimRangeCommandProcessable[] = [this.cursorManager];
-        try {
-            let result: unknown;
-            if (eventName === "vscode-command") {
-                const [vscodeCommand, commandArgs] = eventArgs as [string, unknown[]];
-                const results = await Promise.all(
-                    vscodeCommandManagers.map((m) =>
-                        m.handleVSCodeCommand(vscodeCommand, Array.isArray(commandArgs) ? commandArgs : [commandArgs]),
-                    ),
-                );
-                // use first non nullable result
-                result = results.find((r) => r != null);
-            } else if (eventName === "vscode-range-command") {
-                const [vscodeCommand, line1, line2, pos1, pos2, leaveSelection, commandArgs] = eventArgs as [
-                    string,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    unknown[],
-                ];
-                const results = await Promise.all(
-                    vscodeRangeCommandManagers.map((m) =>
-                        m.handleVSCodeRangeCommand(
-                            vscodeCommand,
-                            line1,
-                            line2,
-                            pos1,
-                            pos2,
-                            !!leaveSelection,
-                            Array.isArray(commandArgs) ? commandArgs : [commandArgs],
-                        ),
-                    ),
-                );
-                // use first non nullable result
-                result = results.find((r) => r != null);
-            } else if (eventName === "vscode-neovim") {
-                const [command, commandArgs] = eventArgs as [string, unknown[]];
-                const results = await Promise.all(
-                    extensionCommandManagers.map((m) => m.handleExtensionRequest(command, commandArgs)),
-                );
-                // use first non nullable result
-                result = results.find((r) => r != null);
+        switch (method) {
+            case "vscode-action": {
+                const action = requestArgs[0];
+                let options = requestArgs[1] as Omit<VSCodeActionOptions, "callback"> | [];
+                if (Array.isArray(options)) options = {}; // empty lua table
+
+                try {
+                    const res = await this.runAction(action, options);
+                    response.send(res);
+                } catch (err) {
+                    const errMsg = err instanceof Error ? err.message : err;
+                    response.send(errMsg, true);
+                    logger.error("Request error: ", errMsg);
+                }
+                break;
             }
-            response.send(result || "", false);
-        } catch (e) {
-            response.send(e.message, true);
         }
     };
 
-    private async checkNeovimVersion(): Promise<void> {
-        const [, info] = await this.client.apiInfo;
-        if (
-            (info.version.major === 0 && info.version.minor < 5) ||
-            !info.ui_events.find((e) => e.name === "win_viewport")
-        ) {
-            vscode.window.showErrorMessage("The extension requires neovim 0.5 nightly or greater");
-            return;
+    private setClientInfo() {
+        const versionString = this.extContext.extension.packageJSON.version as string;
+        const [major, minor, patch] = [...versionString.split(".").map((n) => +n), 0, 0, 0];
+        logger.debug(`Setting client info: vscode-neovim ${major}.${minor}.${patch}`);
+        this.client.setClientInfo("vscode-neovim", { major, minor, patch }, "embedder", {}, {});
+    }
+
+    private async setCurrentDir() {
+        let cwd: string | undefined;
+
+        const expectedCwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!expectedCwd) return cwd;
+
+        // Remote Development
+        if (vscode.env.remoteName) {
+            // Runs on the Remote Extension Host
+            if (this.extContext.extension.extensionKind === ExtensionKind.Workspace) {
+                cwd = expectedCwd;
+            }
+        } else {
+            cwd = config.useWsl ? wslpath(expectedCwd) : expectedCwd;
         }
+
+        if (cwd) {
+            logger.debug(`Setting current dir to: ${cwd}`);
+            try {
+                await this.client.request("nvim_set_current_dir", [cwd]);
+            } catch (e) {
+                logger.error(`Failed to set current dir: ${e}`);
+            }
+        }
+    }
+
+    /** Logs diagnostic info for troubleshooting. */
+    private async logNvimInfo() {
+        const luaCode = `
+            local rv = {
+              configDir = vim.fn.stdpath('config'),
+              configFile = vim.env.MYVIMRC,
+              logFile = vim.env.NVIM_LOG_FILE,
+              nvimVersion = vim.fn.api_info().version,
+            }
+            return rv
+        `;
+        const nvimInfo = await this.client.executeLua(luaCode, []);
+        logger.info("Nvim info:", nvimInfo);
+    }
+
+    private async validateNvimRuntime() {
+        // WEIRD BUT TRUE: $VIMRUNTIME may be inaccessible even though Nvim itself is runnable! #1815
+        const luaCode = `
+            local rt = vim.env.VIMRUNTIME
+            return { vim.fs.dir(rt)() ~= nil, rt }
+        `;
+        const ret = await this.client.executeLua(luaCode, []);
+        const [ok, runtimeDir] = ret as [boolean, string];
+        if (!ok)
+            logger.error(
+                `Cannot read $VIMRUNTIME directory "${runtimeDir}". Ensure that VSCode has access to that directory. Also try :checkhealth.`,
+            );
+    }
+
+    dispose() {
+        disposeAll(this.disposables);
     }
 }

@@ -1,531 +1,856 @@
-# Neo Vim (VS Code Neovim)
+# VSCode Neovim
 
-Neovim integration for Visual Studio Code
+<p align="center"><img src="./images/icon.png" height="128"><br>VSCode Neovim Integration</p>
 
-For those who don't know [Neovim](https://neovim.io/) is the fork of VIM to allow greater VIM extensibility and embeddability. The extension is using full embedded neovim instance as backend (with the exception of the insert mode and window/buffer/file management), no more half-complete VIM emulation
+<p align=center>
+<a href="https://marketplace.visualstudio.com/items?itemName=asvetliakov.vscode-neovim"><img src="https://img.shields.io/visual-studio-marketplace/v/asvetliakov.vscode-neovim?color=%234c1&label=Visual%20Studio%20Marketplace"></a>
+<a href="https://github.com/asvetliakov/vscode-neovim/actions/workflows/build_test.yml"><img src="https://github.com/asvetliakov/vscode-neovim/workflows/Code%20Check%20&%20Test/badge.svg"></a>
+<a href="https://gitter.im/vscode-neovim/community?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge"><img src="https://badges.gitter.im/vscode-neovim/community.svg"></a>
+</p>
 
-Please report any issues/suggestions to [vscode-neovim repository](https://github.com/asvetliakov/vscode-neovim)
+[Neovim](https://neovim.io/) is a fork of Vim to allow greater extensibility and integration. This extension uses a
+fully embedded Neovim instance, no more half-complete Vim emulation! VSCode's native functionality is used for insert
+mode and VSCode commands, making the best use of both editors.
 
-## Installation
+- 🎉 Feature-complete Vim integration (except insert-mode and some Nvim UI plugins) by utilizing Nvim as a backend.
+- 🔧 Supports custom `init.lua` and most Nvim plugins.
+- 🥇 First-class and lag-free insert mode, letting VSCode do what it does best.
+- 🤝 Complete integration with VSCode features (lsp/autocompletion/snippets/multi-cursor/etc).
 
--   Install [vscode-neovim](https://marketplace.visualstudio.com/items?itemName=asvetliakov.vscode-neovim) extension
--   Install [Neovim](https://github.com/neovim/neovim/wiki/Installing-Neovim) Required version **0.5.0 nightly** or greater
-    -   Tip: You can install neovim-0.5.0-nightly separately for just vscode, outside of your system's package manager installation
--   Set neovim path in the extension settings and you're good to go.
-    -   **Important** you must specify full path to neovim, like `C:\Neovim\bin\nvim.exe` or `/usr/local/bin/nvim`.
-    -   **IMPORTANT 2:** the setting id is `vscode-neovim.neovimExecutablePaths.win32/linux/darwin`
--   **Important!: If you already have big & custom `init.vim` i'd recommend to wrap existing settings & plugins with [`if !exists('g:vscode')`](#determining-if-running-in-vscode-in-your-initvim) check to prevent potential breakings and problems**. If you have any problems - try with empty `init.vim` first
+<strong>Table of Contents</strong>
 
-**Neovim 0.5+** is **required**. Any version lower than that won't work. Many linux distributions have an **old** version of neovim in their package repo - always check what version are you installing.
+- [🧰 Getting Started](#-getting-started)
+    - [Installation](#installation)
+    - [Neovim configuration](#neovim-configuration)
+    - [VSCode Settings \& Commands](#vscode-settings--commands)
+- [💡 Tips and Features](#-tips-and-features)
+    - [VSCode specific differences](#vscode-specific-differences)
+    - [Troubleshooting](#troubleshooting)
+    - [Performance](#performance)
+    - [Composite escape keys](#composite-escape-keys)
+    - [Jumplist](#jumplist)
+    - [Multiple cursors](#multiple-cursors)
+    - [Remote development](#remote-development)
+- [⚡️ API](#️-api)
+    - [vscode.action(name, opts)](#vscodeactionname-opts)
+    - [vscode.call(name, opts, timeout)](#vscodecallname-opts-timeout)
+    - [vscode.on(event, callback)](#vscodeonevent-callback)
+    - [vscode.has_config(name)](#vscodehas_configname)
+    - [vscode.get_config(name)](#vscodeget_configname)
+    - [vscode.update_config(name, value, target)](#vscodeupdate_configname-value-target)
+    - [vscode.notify(msg)](#vscodenotifymsg)
+    - [vscode.eval(code\[, opts, timeout\])](#vscodeevalcode-opts-timeout)
+    - [vscode.eval_async(code\[, opts\])](#vscodeeval_asynccode-opts)
+    - [vscode.with_insert(callback\[, ms\])](#vscodewith_insertcallback-ms)
+    - [Builtin module overrides](#builtin-module-overrides)
+    - [VimScript](#vimscript)
+- [⌨️ Keybindings (shortcuts)](#️-keybindings-shortcuts)
+    - [Keybinding Passthroughs](#keybinding-passthroughs)
+        - [Insert mode control keys passthrough](#insert-mode-control-keys-passthrough)
+        - [Normal mode control keys passthrough](#normal-mode-control-keys-passthrough)
+        - [Cmdline mode special keys passthrough](#cmdline-mode-special-keys-passthrough)
+        - [Disable passthrough for certain filetypes](#disable-passthrough-for-certain-filetypes)
+        - [Remove other vscode or passthrough keybindings](#remove-other-vscode-or-passthrough-keybindings)
+    - [Code navigation bindings](#code-navigation-bindings)
+    - [Explorer/list navigation bindings](#explorerlist-navigation-bindings)
+    - [Explorer file manipulation bindings](#explorer-file-manipulation-bindings)
+    - [Hover widget manipulation bindings](#hover-widget-manipulation-bindings)
+- [📟 Neovim Commands](#-neovim-commands)
+    - [File management](#file-management)
+    - [Tab management](#tab-management)
+    - [Buffer/window management](#bufferwindow-management)
+- [🎨 Highlights](#-highlights)
+- [🧰 Developing](#-developing)
+- [❤️ Credits \& External Resources](#️-credits--external-resources)
 
-If you get `Unable to init vscode-neovim: command 'type' already exists` message, try to uninstall other VSCode extensions, which register `type` command (i.e. [VSCodeVim](https://marketplace.visualstudio.com/items?itemName=vscodevim.vim) or [Overtype](https://marketplace.visualstudio.com/items?itemName=adammaras.overtype)).
+## 🧰 Getting Started
 
-### WSL
+### Installation
 
-If you want to use WSL version of neovim, set `useWSL` configuration toggle and specify linux path to nvim binary. `wsl.exe` windows binary and `wslpath` linux binary are required for this. `wslpath` must be available through `$PATH` linux env setting. Use `wsl --list` to check for the correct default linux distribution.
+Install the [vscode-neovim](https://marketplace.visualstudio.com/items?itemName=asvetliakov.vscode-neovim) extension.
 
-## Features
+Install [Neovim](https://github.com/neovim/neovim/wiki/Installing-Neovim) **0.10.0** or greater.
 
--   Almost fully feature-complete VIM integration by utilizing neovim
--   First-class VSCode insert mode. The plugin unbinds self from the `type` event in the insert mode, so no typing lag and freezing anymore when long completion popup appears.
--   Fully working VSCode features - autocompletion/go to definition/snippets/multiple cursors/etc...
--   vimrc/vim plugins/etc are supported (few plugins don't make sense with vscode, such as nerdtree)
+> **Note:** Though the extension strives to be as compatible as possible with older versions of Neovim, some older
+> versions may have quirks that are not present anymore. In light of this, certain configuration settings are
+> recommended in some older versions for the best experience. These can be found
+> [on the wiki](https://github.com/vscode-neovim/vscode-neovim/wiki/Version-Compatibility-Notes).
 
-## Requirements
+\[Optional\] Set the Neovim path in the extension settings under
+"`vscode-neovim.neovimExecutablePaths.win32/linux/darwin`", respective to your system. For example,
+"`C:\Neovim\bin\nvim.exe`" or "`/usr/local/bin/nvim`".
 
-Neovim 0.5.0-nightly or greater
+> **WSL Users:** If you want to use Neovim from WSL, set the `useWSL` configuration toggle and specify the Linux path to
+> the nvim binary. `wsl.exe` Windows binary and `wslpath` Linux binary are required for this. `wslpath` must be
+> available through `$PATH` Linux env setting. Use `wsl --list` to check for the correct default Linux distribution.
+>
+> **Snap Users:** If you want to use Neovim from Snap, the Neovim path must be resolved to the snap binary location. On
+> some systems it might be "`/snap/nvim/current/usr/bin/nvim`". To check if you're running as a snap package, see if
+> `which nvim` resolves to `/usr/bin/snap`.
 
-## Important
+### Neovim configuration
 
--   Visual modes are not producing real vscode selections (few versions had this feature previously, but it was implemented through ugly & hacky workarounds). Any vscode commands expecting selection won't work. To round the corners, invoking VSCode command picker through the default hotkeys (`f1`/`ctrl/cmd+shift+p`) from visual mode converts vim selection to real vscode selection. Also commenting/indenting/formatting works out of the box too. If you're using some custom mapping for calling vscode commands and depends on real vscode selection, you can use `VSCodeNotifyRange`/`VSCodeNotifyRangePos` (the first one linewise, the latter characterwise) functions which will convert visual mode selection to vscode selection before calling the command. See [this for example](https://github.com/asvetliakov/vscode-neovim/blob/e61832119988bb1e73b81df72956878819426ce2/vim/vscode-code-actions.vim#L42-L54) and [mapping](https://github.com/asvetliakov/vscode-neovim/blob/e61832119988bb1e73b81df72956878819426ce2/vim/vscode-code-actions.vim#L98)
--   The extension for now works best if `editor.scrollBeyondLastLine` is disabled.
--   When you type some commands they may be substituted for the another, like `:write` will be replaced by `:Write`. This is normal.
--   File/tab/window management (`:w`/`q`/etc...) commands are substituted and mapped to vscode actions. If you're using some custom commands/custom mappings to them, you might need to rebind them to call vscode actions instead. See reference links below for examples if you want to use custom keybindings/commands. **DO NOT** use vim `:w`, etc... in scripts/keybindings, they won't work.
--   On a Mac, the `h`, `j`, `k` and `l` movement keys may not repeat when held, to fix this open Terminal and execute the following command:
-    `defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false`
+Since many Vim plugins can cause issues in VSCode, it is recommended to start from an empty `init.vim`. For a guide for
+which types of plugins are supported, see [troubleshooting](#troubleshooting).
 
-## VSCode specific features and differences
+Before creating an issue on Github, make sure you can reproduce the problem with an empty `init.vim` and no VSCode
+extensions.
 
--   =, == are mapped to `editor.action.formatSelection`
--   It's possible to call vscode commands from neovim. See `VSCodeCall/VSCodeNotify` vim functions in `vscode-neovim.vim` file. `VSCodeCall` is blocking request, while `VSCodeNotify` is not (see below)
--   Scrolling is done by VSCode side. `<C-d>/<C-u>/etc...` are slightly different
--   File management commands such as `e` / `w` / `q` etc are mapped to corresponding vscode commands and behavior may be different (see below)
--   `gd`/`<C-]` are mapped to `editor.action.revealDefinition` (Shortcut `F12`), also `<C-]>` works in vim help files
--   `gf` is mapped to `editor.action.revealDeclaration`
--   `gH` is mapped to `editor.action.referenceSearch.trigger`
--   `gD`/`gF` are mapped to `editor.action.peekDefinition` and `editor.action.peekDeclaration` respectively (opens in peek)
--   `<C-w>gd`/`<C-w>gf` are mapped to `editor.action.revealDefinitionAside` (original vim command - open new tab and go to the file under cursor, but vscode/vim window/tabs metaphors are completely different, so it's useful to do slightly different thing here)
--   `gh` is mapped to `editor.action.showHover`
--   Dot-repeat (`.`) . Works starting from `0.0.52` version. Moving cursor within a change range won't break the repeat sequence. I.e. in neovim, if you type `abc<cursor>` in insert mode then move cursor to `a<cursor>bc` and type `1` here the repeat sequence would be `1`. However in vscode it would be `a1bc`. Another difference that `.` repeat command when you delete some text only works from right-to-left. I.e. it will treat `<Del>` key as `<BS>` keys for dot repeat.
-
-## Performance/Latency problems
-
-If you have any performance problems (cursor jitter usually) make sure you're not using these kinds of extensions:
-
--   Line number extensions (VSCode has built-in support for normal/relative line numbers)
--   Indent guide extensions (VSCode has built-in indent guides)
--   Brackets highlighter extensions (VSCode has built-in feature)
--   Anything that renders decorators/put something into vscode gutter very often, e.g. on each cursor/line move
-
-Such extension may be fine and work well, but combined with any extension which should control the cursor position (such as any vim extension) it may work very bad, due to shared vscode extension host between all extensions (E.g. one extension is taking the control over the host and blocking the other extension, this produces jitter).
-
-If you're not sure, disable all other extensions except mine, **reload vscode/window** and see if the problem persist before reporting.
-
-Also there are a reports that some vim settings/vim plugins increase latency and causing performance problems. Make sure you've disabled unneeded plugins. Many of them don't make sense with vscode and may cause any sort of problems. You don't need any code, highlighting, completion, lsp plugins as well any plugins that spawn windows/buffers (nerdtree and similar), fuzzy-finders plugins, etc. You might want to keep navigation/text-objects/text-editing/etc plugins - they should be fine.
-
-## Enabling jj or jk as escape keys from the insert mode
-
-Put into your keybindings.json:
-
-for `jj`
-
-```json
-{
-    "command": "vscode-neovim.compositeEscape1",
-    "key": "j",
-    "when": "neovim.mode == insert && editorTextFocus",
-    "args": "j"
-}
-```
-
-to enable `jk` add also:
-
-```json
-{
-    "command": "vscode-neovim.compositeEscape2",
-    "key": "k",
-    "when": "neovim.mode == insert && editorTextFocus",
-    "args": "k"
-}
-```
-
-## Determining if running in vscode in your init.vim
-
-This should do the trick:
+To determine if Neovim is running in VSCode, add to your `init.vim`:
 
 ```vim
 if exists('g:vscode')
     " VSCode extension
 else
-    " ordinary neovim
+    " ordinary Neovim
 endif
 ```
 
-## Invoking vscode actions from neovim
+In lua:
 
-There are [few helper functions](https://github.com/asvetliakov/vscode-neovim/blob/ecd361ff1968e597e2500e8ce1108830e918cfb8/vim/vscode-neovim.vim#L17-L39) that could be used to invoke any vscode commands:
-
--   `VSCodeNotify(command, ...)`/`VSCodeCall(command, ...)` - invokes vscode command with optional arguments
--   `VSCodeNotifyRange(command, line1, line2, leaveSelection ,...)`/`VSCodeCallRange(command, line1, line2, leaveSelection, ...)` - produces real vscode selection from line1 to line2 and invokes vscode command. Linewise. Put 1 for `leaveSelection` argument to leave vscode selection after invoking the command
--   `VSCodeNotifyRangePos(command, line1, line2, pos1, pos2, leaveSelection ,...)`/`VSCodeCallRangePos(command, line1, line2, pos1, pos2, leaveSelection, ...)` - produces real vscode selection from line1.pos1 to line2.pos2 and invokes vscode command. Characterwise
-
-Functions with `Notify` in name are non-blocking, the ones with `Call` are blocking. Generally **use Notify** unless you really need a blocking call
-
-_Examples_:
-
-Produce linewise selection and show vscode commands (default binding)
-
-```
-function! s:showCommands()
-    let startLine = line("v")
-    let endLine = line(".")
-    call VSCodeNotifyRange("workbench.action.showCommands", startLine, endLine, 1)
-endfunction
-
-xnoremap <silent> <C-P> <Cmd>call <SID>showCommands()<CR>
+```lua
+if vim.g.vscode then
+    -- VSCode extension
+else
+    -- ordinary Neovim
+end
 ```
 
-Produce characterwise selection and show vscode commands (default binding):
+To conditionally activate plugins, the best solution is to use the
+[LazyVim VSCode extra](https://www.lazyvim.org/extras/vscode). However, `packer.nvim` and `lazy.nvim` have built-in
+support for `cond = vim.g.vscode` and `vim-plug` has a
+[few solutions](https://github.com/junegunn/vim-plug/wiki/tips#conditional-activation). See
+[plugins](https://github.com/vscode-neovim/vscode-neovim/wiki/Plugins) in the wiki for tips on configuring Vim plugins.
 
+### VSCode Settings & Commands
+
+You can view all available [settings](https://code.visualstudio.com/docs/getstarted/settings) and commands by opening
+the [vscode-neovim](vscode:extension/asvetliakov.vscode-neovim) extension details pane, and navigating to the features
+tab.
+
+## 💡 Tips and Features
+
+### VSCode specific differences
+
+- File and editor management commands such as `:e`/`:q`/`:vsplit`/`:tabnext`/etc are mapped to corresponding VSCode
+  commands and behavior may be different ([see below](#%EF%B8%8F-keybindings-shortcuts)).
+    - **Do not** use vim commands like `:e` in scripts/keybindings, they won't work. If you're using them in some custom
+      commands/mappings, you might need to rebind them to call VSCode commands from Neovim with
+      `require('vscode').call()` (see [API](#%EF%B8%8F-api)).
+    - Since version 1.18.0, `:w`, `:wa` and `:sav` commands are supported and no longer alias to VSCode commands. You
+      can use them as you would in Neovim.
+- When you type some commands they may be substituted for another, check
+  [AlterCommand](https://github.com/search?q=repo%3Avscode-neovim%2Fvscode-neovim%20AlterCommand&type=code) for the list
+  of substitutions.
+- Scrolling is done by VSCode. <kbd>C-d</kbd>/<kbd>C-u</kbd>/etc are slightly different.
+- Editor customization (relative line number, scrolloff, etc) is handled by VSCode.
+- Dot-repeat (<kbd>.</kbd>) is slightly different - moving the cursor within a change range won't break the repeat.
+  sequence. In Neovim, if you type `abc<cursor>` in insert mode, then move the cursor to `a<cursor>bc` and type `1` here
+  the repeat sequence would be `1`. However, in VSCode, it would be `a1bc`. Another difference is that when you delete
+  some text in insert mode, dot repeat only works from right to left, meaning it will treat <kbd>Del</kbd> key as
+  <kbd>BS</kbd> keys when running dot repeat.
+
+### Troubleshooting
+
+- To fix intermittent problems, you can run the `Neovim: Restart Extension` command to restart the extension.
+- View the logs via `Output: Focus on Output View` and select `vscode-neovim logs`.
+    - **To enable debug logs,** click the "gear" icon and select `Debug`, then click it again and choose
+      `Set As Default`.
+- Enable `vscode-neovim.neovimClean` in VSCode settings, which starts Nvim _without_ your plugins (`nvim --clean`). Nvim
+  plugins can do _anything_. Visual effects in particular can cause visual artifacts. vscode-neovim does its best to
+  merge the visual effects of Nvim and VSCode, but it's far from perfect. You may need to disable some Nvim plugins that
+  cause visual effects.
+- If you encounter rendering issues (visual artifacts), try <kbd>CTRL-L</kbd> to force Nvim to redraw.
+- If you get the `Unable to init vscode-neovim: command 'type' already exists` message, uninstall other VSCode
+  extensions that use `registerTextEditorCommand("type", …)` (like
+  [VSCodeVim](https://marketplace.visualstudio.com/items?itemName=vscodevim.vim) or
+  [Overtype](https://marketplace.visualstudio.com/items?itemName=adammaras.overtype)).
+- On a Mac, the <kbd>h</kbd>, <kbd>j</kbd>, <kbd>k</kbd> and <kbd>l</kbd> movement keys may not repeat when held, to fix
+  this open Terminal and execute the following command:
+  `defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false`.
+- To fix the remapped escape key not working in Linux, set `"keyboard.dispatch": "keyCode"`.
+- Two VSCode developer commands are useful for keybindings debugging:
+    - `Developer: Toggle Keyboard Shortcuts Troubleshooting` for tracing VSCode emitted keypresses and their processing
+      via defined keybindings.
+    - `Developer: Inspect Key Mapping` for getting the recognized mappings for the current keyboard layout inside
+      VSCode.
+
+### Performance
+
+If you have any performance problems (cursor jitter usually) make sure you're not using vim plugins that increase
+latency and cause performance problems.
+
+Make sure to disable unneeded plugins, as many of them don't make sense with VSCode. Specifically, you don't need any
+code highlighting, completion, LSP plugins, or plugins that spawn windows/buffers (nerdtree , fuzzy-finders, etc). Most
+navigation/textobject/editing plugins should be fine.
+
+For example, make sure you're not using anything that renders decorators very often:
+
+- Line number extensions (VSCode has built-in support for normal/relative line numbers)
+- Indent guide extensions (VSCode has built-in indent guides)
+- Brackets highlighter extensions (VSCode has built-in feature)
+
+> If you're not sure, disable all other extensions, **reload VSCode window**, and see if the problem persists before
+> reporting it.
+
+### Composite escape keys
+
+Set with `compositeKeys` and tweak with `compositeTimeout`.
+
+Examples: add to your `settings.json`:
+
+<kbd>jj</kbd> to escape
+
+```jsonc
+{
+    "vscode-neovim.compositeKeys": {
+        "jj": {
+            "command": "vscode-neovim.escape",
+        },
+    },
+}
 ```
-function! s:showCommands()
-    let startPos = getpos("v")
-    let endPos = getpos(".")
-    call VSCodeNotifyRangePos("workbench.action.showCommands", startPos[1], endPos[1], startPos[2], endPos[2], 1)
-endfunction
 
-xnoremap <silent> <C-P> <Cmd>call <SID>showCommands()<CR>
+<kbd>jk</kbd> to escape and save
+
+```jsonc
+{
+    "vscode-neovim.compositeKeys": {
+        "jk": {
+            // Use lua to execute any logic
+            "command": "vscode-neovim.lua",
+            "args": [
+                [
+                    "local code = require('vscode')",
+                    "code.action('vscode-neovim.escape')",
+                    "code.action('workbench.action.files.save')",
+                ],
+            ],
+        },
+    },
+}
 ```
 
-Run Find in files for word under cursor in vscode:
+### Jumplist
 
-```
-nnoremap <silent> ? <Cmd>call VSCodeNotify('workbench.action.findInFiles', { 'query': expand('<cword>')})<CR>
-```
+VSCode's jumplist is used instead of Neovim's. This is to make VSCode native navigation (mouse click, jump to
+definition, etc) navigable through the jumplist.
 
-Open definition aside (default binding):
+Make sure to bind to `workbench.action.navigateBack` / `workbench.action.navigateForward` if you're using custom
+mappings. Marks (both upper & lowercased) should work fine.
 
-```
-nnoremap <silent> <C-w>gd <Cmd>call VSCodeNotify('editor.action.revealDefinitionAside')<CR>
-```
-
-## Jumplist
-
-VSCode's jumplist is being used. Make sure to bind to `workbench.action.navigateBack` / `workbench.action.navigateForward` if you're using custom mappings. Marks (both upper & lowercased) should be fine
-
-## Wildmenu completion
-
-Command menu has the wildmenu completion on type. The completion options appear after 1.5s (to not bother you when you write `:w` or `:noh`). `<Up>/<Down>` selects the option and `<Tab>` accepts it. See the gif:
-
-![wildmenu](/images/wildmenu.gif)
-
-## Multiple cursors
+### Multiple cursors
 
 Multiple cursors work in:
 
 1. Insert mode
-2. (Optional) Visual line mode
-3. (Optional) Visual block mode
+2. Visual line mode
+3. Visual block mode
 
-To spawn multiple cursors from visual line/block modes type `ma`/`mA` or `mi`/`mI` (by default). The effect differs:
+To spawn multiple cursors from visual line/block modes type <kbd>ma</kbd>/<kbd>mA</kbd> or <kbd>mi</kbd>/<kbd>mI</kbd>
+(by default). The effect differs:
 
--   For visual line mode `mi` will start insert mode on each selected line on the first non whitespace character and `ma` will on the end of line
--   For visual block mode `mi` will start insert on each selected line before the cursor block and `ma` after
--   `mA`/`mI` versions account empty lines too (only for visual line mode, for visual block mode they're same as ma/mi)
+- For visual line mode, <kbd>mi</kbd> will start insert mode on each selected line on the first non whitespace character
+  and <kbd>ma</kbd> will on the end of line.
+- For visual block mode, <kbd>mi</kbd> will start insert on each selected line before the cursor block and <kbd>ma</kbd>
+  after.
+- <kbd>mA</kbd>/<kbd>mI</kbd> versions accounts for empty lines (only for visual line mode, for visual block mode
+  they're same as <kbd>ma</kbd>/<kbd>mi</kbd>).
 
 See gif in action:
 
-![multicursors](/images/multicursor.gif)
+![multicursor](https://github.com/vscode-neovim/vscode-neovim/assets/47070852/72b3f2b3-6d80-4ace-b6f4-b211baad74d1)
 
-## Custom keymaps for scrolling/window/tab/etc... management
+> **Note**: The built-in multi-cursor support may not meet your needs. Please refer to the plugin
+> [vscode-multi-cursor.nvim](https://github.com/vscode-neovim/vscode-multi-cursor.nvim) for more multi-cursor features
 
--   See [vscode-scrolling.vim](/vim/vscode-scrolling.vim) for scrolling commands reference
--   See [vscode-file-commands.vim](/vim/vscode-file-commands.vim) for file commands reference
--   See [vscode-tab-commands.vim](/vim/vscode-tab-commands.vim) for tab commands reference
--   See [vscode-window-commands.vim](/vim/vscode-window-commands.vim) for window commands reference
+### Remote development
 
-## File/Tab management commands
+We intend to use vscode-neovim as a UI extension, so when you're using remote development, vscode-neovim is enabled in
+the Local Extension Host, and it should work out of the box.
 
-`:e[dit]` or `ex`
-
--   `:e` without argument and without bang (`!`) - opens quickopen window
--   `:e!` without argument and with bang - opens open file dialog
--   `:e [filename]` , e.g. `:e $MYVIMRC` - opens a file in new tab. The file must exist
--   `:e! [filename]`, e.g. `:e! $MYVIMRC` - closes current file (discard any changes) and opens a file. The file must exist
-
-`ene[w]`
-
--   `enew` Creates new untitled document in vscode
--   `enew!` closes current file (discard any changes) and creates new untitled document
-
-`fin[d]`
-
--   Opens vscode's quick open window. Arguments and count are not supported
-
-`w[rite]`
-
--   Without bang (`!`) saves current file
--   With bang opens 'save as' dialog
-
-`sav[eas]`
-
--   Opens 'save as' dialog
-
-`wa[ll]`
-
--   Saves all files. Bang is not doing anything
-
-`q[uit]` or keys `<C-w> q` / `<C-w> c`
-
--   Closes the active editor
-
-`wq`
-
--   Saves and closes the active editor
-
-`qa[ll]`
-
--   Closes all editors, but doesn't quit vscode. Acts like `qall!`, so beware for a nonsaved changes
-
-`wqa[ll]`/`xa[ll]`
-
--   Saves all editors & close
-
-`tabe[dit]`
-
--   Similar to `e[dit]`. Without argument opens quickopen, with argument opens the file in new tab
-
-`tabnew`
-
--   Opens new untitled file
-
-`tabf[ind]`
-
--   Opens quickopen window
-
-`tab`/`tabs`
-
--   Not supported. Doesn't make sense with vscode
-
-`tabc[lose]`
-
--   Closes active editor (tab)
-
-`tabo[nly]`
-
--   Closes other tabs in vscode **group** (pane). This differs from vim where a `tab` is a like a new window, but doesn't make sense in vscode.
-
-`tabn[ext]` or key `gt`
-
--   Switches to next (or `count` tabs if argument is given) in the active vscode **group** (pane)
-
-`tabp[revious]` or key `gT`
-
--   Switches to previous (or `count` tabs if argument is given) in the active vscode **group** (pane)
-
-`tabfir[st]`
-
--   Switches to the first tab in the active editor group
-
-`tabl[ast]`
-
--   Switches to the last tab in the active edtior group
-
-`tabm[ove]`
-
--   Not supported yet
-
-Keys `ZZ` and `ZQ` are bound to `:wq` and `q!` respectively
-
-## Buffer/window management commands
-
-_Note_: split size distribution is controlled by `workbench.editor.splitSizing` setting. By default it's `distribute`, which is mapped to vim's `equalalways` and `eadirection = 'both'` (default)
-
-`sp[lit]` or key `<C-w> s`
-
--   Split editor horizontally. When argument given opens the specified file in the argument, e.g `:sp $MYVIMRC`. File must exist
-
-`vs[plit]` or key `<C-w> v`
-
--   Split editor vertically. When argument given opens the specified file in the argument. File must exist
-
-`new` or key `<C-w> n`
-
--   Like `sp[lit]` but creates new untitled file if no argument given
-
-`vne[w]`
-
--   Like `vs[plit]` but creates new untitled file if no argument given
-
-`<C-w> ^`
-
--   Not supported yet
-
-`vert[ical]`/`lefta[bove]`/etc...
-
--   Not supported yet
-
-`on[ly]` or key `<C-w> o`
-
--   Without bang (`!`) Merges all editor groups into the one. **Doesn't** close editors
--   With bang closes all editors from all groups except current one
-
-`<C-w> j/k/h/l`
-
--   Focus group below/above/left/right
-
-`<C-w> <C-j>/<C-i>/<C-h>/<C-l>`
-
--   Move editor to group below/above/left/right. Vim doesn't have analogue mappings. **Note**: `<C-w> <C-i>` moves editor up. Logically it should be `<C-w> <C-k>` but vscode has many commands mapped to `<C-k> [key]` and doesn't allow to use `<C-w> <C-k>` without unbinding them first
-
-`<C-w> r/R/x`
-
--   Not supported use `<C-w> <C-j>` and similar to move editors
-
-`<C-w> w` or `<C-w> <C-w>`
-
--   Focus next group. The behavior may differ than in vim
-
-`<C-w> W` or `<C-w> p`
-
--   Focus previous group. The behavior may differ than in vim. `<C-w> p` is completely different than in vim
-
-`<C-w> t`
-
--   Focus first editor group (most top-left)
-
-`<C-w> b`
-
--   Focus last editor group (most bottom-right)
-
-`<C-w> H/K/J/L`
-
--   Not supported yet
-
-`<C-w> =`
-
--   Align all editors to have the same width
-
-`[count]<C-w> +`
-
--   Increase editor height by (optional) count
-
-`[count]<C-w> -`
-
--   Decrease editor height by (optional) count
-
-`[count]<C-w> >`
-
--   Increase editor width by (optional) count
-
-`[count]<C-w> <`
-
--   Decrease editor width by (optional) count
-
-To use VSCode command 'Increase/decrease current view size'
-
--   `workbench.action.increaseViewSize`
--   `workbench.action.decreaseViewSize`
-    <details>
-    <summary>Copy this into init.vim</summary>
-
-        function! s:manageEditorSize(...)
-            let count = a:1
-            let to = a:2
-            for i in range(1, count ? count : 1)
-                call VSCodeNotify(to ==# 'increase' ? 'workbench.action.increaseViewSize' : 'workbench.action.decreaseViewSize')
-            endfor
-        endfunction
-
-        " Sample keybindings. Note these override default keybindings mentioned above.
-        nnoremap <C-w>> <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
-        xnoremap <C-w>> <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
-        nnoremap <C-w>+ <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
-        xnoremap <C-w>+ <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
-        nnoremap <C-w>< <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
-        xnoremap <C-w>< <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
-        nnoremap <C-w>- <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
-        xnoremap <C-w>- <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
-
-    </details>
-    <br>
-
-`<C-w> _`
-
--   Toggle maximized editor size. Pressing again will restore the size
-
-## Insert mode special keys
-
-Enabled by `useCtrlKeysForInsertMode = true` (default true)
-
-| Key                        | Desc                                                             | Status                            |
-| -------------------------- | ---------------------------------------------------------------- | --------------------------------- |
-| `CTRL-r [0-9a-z"%#*+:.-=]` | Paste from register                                              | Works                             |
-| `CTRL-a`                   | Paste previous inserted content                                  | Works                             |
-| `CTRL-u`                   | Delete all text till begining of line, if empty - delete newline | Bound to VSCode key               |
-| `CTRL-w`                   | Delete word left                                                 | Bound to VSCode key               |
-| `CTRL-h`                   | Delete character left                                            | Bound to VSCode key               |
-| `CTRL-t`                   | Indent lines right                                               | Bound to VSCode indent line       |
-| `CTRL-d`                   | Indent lines left                                                | Bound to VSCode outindent line    |
-| `CTRL-j`                   | Insert line                                                      | Bound to VSCode insert line after |
-
-Other keys are not supported in insert mode
-
-## Normal mode control keys
-
-Enabled by `useCtrlKeysForNormalMode = true` (default true)
-
-Refer to vim manual to get help what they're doing
-
--   CTRL-a
--   CTRL-b
--   CTRL-c
--   CTRL-d
--   CTRL-e
--   CTRL-f
--   CTRL-i
--   CTRL-o (see https://github.com/asvetliakov/vscode-neovim/issues/181#issuecomment-585264621)
--   CTRL-r
--   CTRL-u
--   CTRL-v
--   CTRL-w
--   CTRL-x
--   CTRL-y
--   CTRL-]
--   CTRL-j
--   CTRL-k
--   CTRL-l
--   CTRL-h
--   CTRL-/
-
-Other control keys are not being sent (Usually useless with vscode)
-
-## Cmdline control keys (always enabled)
-
--   CTRL-h (delete one character left)
--   CTRL-w (delete word left)
--   CTRL-u (clear line)
--   CTRL-g / CTRL-t (in incsearch mode moves to next/previous result)
--   CTRL-l (add next character under the cursor to incsearch)
--   CTRL-n / CTRL-p (go down/up history)
--   `<Up>`/`<Down>` (Select next/prev suggestion) (no way to make up/down to navigate through history, vscode disallows remapping)
--   Tab - Select suggestion
-
-## Pass additional keys to neovim or disable existing ctrl keys mappings
-
-### To pass additional ctrl key sequence, for example <C-Tab> add to your keybindings.json:
+If you prefer to use the remote environment's copy of Neovim, rather than the locally installed one, vscode-neovim
+should be installed in the Remote Extension Host. You can set the following in your VSCode `settings.json`:
 
 ```json
 {
-    "command": "vscode-neovim.send",
-    "key": "ctrl+tab",
-    "when": "editorTextFocus && neovim.mode != insert",
-    "args": "<C-Tab>"
+    "remote.extensionKind": {
+        "asvetliakov.vscode-neovim": ["workspace"]
+    }
 }
 ```
 
-### To disable existing ctrl key sequence, for example Ctrl+A add to your keybindings.json
+> **Note**: You will need to install neovim in the remote environment.
 
-```json
-{
-    "command": "-vscode-neovim.send",
-    "key": "ctrl+a"
-}
+For more information:
+
+- [Remote Development](https://code.visualstudio.com/docs/remote/remote-overview)
+- [Extension Host](https://code.visualstudio.com/api/advanced-topics/extension-host)
+- [Remote Extensions](https://code.visualstudio.com/api/advanced-topics/remote-extensions)
+
+## ⚡️ API
+
+Load the module:
+
+```lua
+local vscode = require('vscode')
 ```
 
-## Vim-easymotion
+<!-- prettier-ignore-start -->
+> [!TIP]
+> The previously used module named "vscode-neovim" is now deprecated, so don't be confused if "vscode-neovim" is used in old discussions or other resources.
+<!-- prettier-ignore-end -->
 
-Speaking honestly, original [vim-easymotion](https://github.com/easymotion/vim-easymotion) works fine and as expected... except one thing: it really replaces your text with markers then restores back. It may work for VIM but for VS Code it leads to broken text and many errors reported while you're jumping. For this reason I created the special [vim-easymotion fork](https://github.com/asvetliakov/vim-easymotion) which doesn't touch your text and instead use vscode text decorations. Just add my fork to your `vim-plug` block or by using your favorite vim plugin installer and delete original vim-easymotion. Also overwin motions won't work (obviously) so don't use them. Happy jumping!
+1. `vscode.action()`: asynchronously executes a vscode command.
+2. `vscode.call()`: synchronously executes a vscode command.
+3. `vscode.on()`: defines a handler for some Nvim UI events.
+4. `vscode.has_config()`: checks if a vscode setting exists.
+5. `vscode.get_config()`: gets a vscode setting value.
+6. `vscode.update_config()`: sets a vscode setting.
+7. `vscode.notify()`: shows a vscode message (see also Nvim's `vim.notify`).
+8. `vscode.to_op()`: A helper for `map-operator`. See [code_actions.lua](./runtime/vscode/code_actions.lua) for the
+   usage
+9. `g:vscode_clipboard`: Clipboard provider using VSCode's clipboard API. Used by default when in WSL. See
+   `:h g:clipboard` for more details. Usage: `vim.g.clipboard = vim.g.vscode_clipboard`
+10. `vscode.eval()`: evaluate javascript synchronously in vscode and return the result
+11. `vscode.eval_async()`: evaluate javascript asynchronously in vscode
+12. `vscode.with_insert()`: perform operations in insert mode.
 
-![easymotion](/images/easy-motion-vscode.png)
+### vscode.action(name, opts)
 
-## Vim-commentary
+Asynchronously executes a vscode command.
 
-You can use [vim-commentary](https://github.com/tpope/vim-commentary) if you like it. But vscode already has such functionality so why don't use it? Add to your init.vim/init.nvim
+Parameters:
 
-```
-xmap gc  <Plug>VSCodeCommentary
-nmap gc  <Plug>VSCodeCommentary
-omap gc  <Plug>VSCodeCommentary
-nmap gcc <Plug>VSCodeCommentaryLine
-```
+- `name` (string): The name of the action, generally a vscode command.
+- `opts` (table): Map of optional parameters:
+    - `args` (table): List of arguments passed to the vscode command. If the command only requires a single object
+      parameter, you can directly pass in a map-like table.
+        - Examples:
+            - `action('foo', { args = { 'foo', 'bar', … } })`
+            - `action('foo', { args = { foo = bar, … } })`
+    - `range` (table): Specific range for the action. Implicitly passed in visual mode. Has three possible forms (all
+      values are 0-indexed):
+        - `[start_line, end_line]`
+        - `[start_line, start_character, end_line, end_character]`
+        - `{start = { line = start_line, character = start_character}, end = { line = end_line, character = end_character}}`
+    - `restore_selection` (boolean): Whether to preserve the current selection. Only valid when `range` is specified.
+      Defaults to `true`.
+    - `callback`: Function to handle the action result. Must have this signature: `function(err: string|nil, ret: any)`:
+        - `err` is the error message, if any
+        - `ret` is the result
+        - If no callback is provided, error will be shown as a VSCode notification.
 
-Similar to vim-commentary, gcc is comment line (accept count), use gc with motion/in visual mode. `VSCodeCommentary` is just a simple function which calls `editor.action.commentLine`
-
-## VIM quick-scope
-
-[quick-scope](https://github.com/unblevable/quick-scope) plugin uses default vim HL groups by default but they are normally ignored. To fix add
+Example: open definition aside (default binding):
 
 ```vim
-highlight QuickScopePrimary guifg='#afff5f' gui=underline ctermfg=155 cterm=underline
-highlight QuickScopeSecondary guifg='#5fffff' gui=underline ctermfg=81 cterm=underline
+nnoremap <C-w>gd <Cmd>lua require('vscode').action('editor.action.revealDefinitionAside')<CR>
 ```
 
-to your init.vim
+Example: find in files for word under cursor (see the
+[vscode command definition](https://github.com/microsoft/vscode/blob/43b0558cc1eec2528a9a1b9ee1c7a559823bda31/src/vs/workbench/contrib/search/browser/searchActionsFind.ts#L177-L197)
+for the expected parameter format):
 
-## Known Issues
+```vim
+nnoremap ? <Cmd>lua require('vscode').action('workbench.action.findInFiles', { args = { query = vim.fn.expand('<cword>') } })<CR>
+```
 
-See [Issues section](https://github.com/asvetliakov/vscode-neovim/issues)
+Example: use in lua script:
 
-## How it works
+```lua
+-- Format current document
+vscode.action("editor.action.formatDocument")
 
--   VScode connects to neovim instance
--   When opening a some file, a scratch buffer is created in nvim and being init with text content from vscode
--   Normal/visual mode commands are being sent directly to neovim. The extension listens for buffer events and applies edits from neovim
--   When entering the insert mode, the extensions stops listen for keystroke events and delegates typing mode to vscode (no neovim communication is being performed here)
--   After pressing escape key from the insert mode, extension sends changes obtained from the insert mode to neovim
+do -- Comment the three lines below the cursor
+  local curr_line = vim.fn.line(".") - 1  -- 0-indexed
+  vscode.action("editor.action.commentLine", {
+    range = { curr_line + 1, curr_line + 3 },
+  })
+end
 
-## Credits & External Resources
+do -- Comment the previous line
+  local curr_line = vim.fn.line(".") - 1 -- 0-indexed
+  local prev_line = curr_line - 1
+  if prev_line >= 0 then
+    vscode.action("editor.action.commentLine", {
+      range = { prev_line , prev_line },
+    })
+  end
+end
 
--   [vim-altercmd](https://github.com/kana/vim-altercmd) - Used for rebinding default commands to call vscode command
--   [neovim nodejs client](https://github.com/neovim/node-client) - NodeJS library for communicating with Neovim
+do -- Find in files for word under cursor
+  vscode.action("workbench.action.findInFiles", {
+    args = { query = vim.fn.expand('<cword>') }
+  })
+end
+```
+
+Currently, two built-in actions are provided for testing purposes:
+
+1. `_ping` returns `"pong"`
+2. `_wait` waits for the specified milliseconds and then returns `"ok"`
+
+```lua
+do -- Execute _ping asynchronously and print the result
+  vscode.action("_ping", {
+    callback = function(err, res)
+      if err == nil then
+        print(res) -- outputs: pong
+      end
+    end,
+  })
+end
+```
+
+### vscode.call(name, opts, timeout)
+
+Synchronously executes a vscode command.
+
+Parameters:
+
+- `name` (string): The name of the action, generally a vscode command.
+- `opts` (table): Same as [vscode.action()](#vscodeactionname-opts).
+- `timeout` (number): Timeout in milliseconds. The default value is -1, which means there is no timeout.
+
+Returns: the result of the action
+
+Example: format selection (default binding):
+
+```vim
+xnoremap = <Cmd>lua require('vscode').call('editor.action.formatSelection')<CR>
+nnoremap = <Cmd>lua require('vscode').call('editor.action.formatSelection')<CR><Esc>
+nnoremap == <Cmd>lua require('vscode').call('editor.action.formatSelection')<CR>
+```
+
+Example: use in lua script:
+
+```lua
+-- Execute _ping synchronously and print the result
+print(vscode.call("_ping")) -- outputs: pong
+
+-- Wait for 1 second and print the return value 'ok'
+print(vscode.call("_wait", { args = { 1000 } })) -- outputs: ok
+
+-- Wait for 2 seconds with a timeout of 1 second
+print(vscode.call("_wait", { args = { 2000 } }), 1000)
+-- error: Call '_wait' timed out
+```
+
+### vscode.on(event, callback)
+
+Currently no available events for user use.
+
+### vscode.has_config(name)
+
+Check if configuration has a certain value.
+
+Parameters:
+
+- `name` (string|string[]): The configuration name or an array of configuration names.
+
+Returns:
+
+- `boolean|boolean[]`: Returns `true` if the configuration has a certain value, `false` otherwise. If `name` is an
+  array, returns an array of booleans indicating whether each configuration has a certain value or not.
+
+Examples:
+
+```lua
+-- Check if the configuration "not.exist" exists
+print(vscode.has_config("not.exist"))
+-- Should return: false
+
+-- Check multiple configurations
+vim.print(vscode.has_config({ "not.exist", "existing.config" }))
+-- Should return: { false, true }
+```
+
+### vscode.get_config(name)
+
+Get configuration value.
+
+Parameters:
+
+- `name` (string|string[]): The configuration name or an array of configuration names.
+
+Returns:
+
+- `unknown|unknown[]`: The value of the configuration. If `name` is an array, returns an array of values corresponding
+  to each configuration.
+
+Examples:
+
+```lua
+-- Get the value of "editor.tabSize"
+print(vscode.get_config("editor.tabSize")) -- a number
+
+-- Get multiple configurations
+vim.print(vscode.get_config({ "editor.fontFamily", "editor.tabSize" }))
+-- Should return: { "the font family", "the editor tabSizse" }
+```
+
+### vscode.update_config(name, value, target)
+
+Update configuration value.
+
+Parameters:
+
+- `name` (string|string[]): The configuration name or an array of configuration names.
+- `value` (unknown|unknown[]): The new value for the configuration.
+- `target` ("global"|"workspace"|"workspace_folder"): The configuration target. Optional, defaults to
+  "workspace_folder".
+
+Examples:
+
+```lua
+-- Update the value of "editor.tabSize"
+vscode.update_config("editor.tabSize", 16, "global")
+
+-- Update multiple configurations
+vscode.update_config({ "editor.fontFamily", "editor.tabSize" }, { "Fira Code", 14 })
+```
+
+### vscode.notify(msg)
+
+Show a vscode notification
+
+You can set `vscode.notify` as your default notify function.
+
+```lua
+vim.notify = vscode.notify
+```
+
+### vscode.eval(code[, opts, timeout])
+
+Evaluate javascript inside vscode and return the result. The code is executed in an async function context (so `await`
+can be used). Use a `return` statement to return a value back to lua. Arguments passed from lua are available as the
+`args` variable. The evaluated code has access to the
+[VSCode API](https://code.visualstudio.com/api/references/vscode-api) through the `vscode` global.
+
+Tips:
+
+- Make sure to `await` on asynchronous functions when accessing the API.
+- Use the global `logger` (e.g. `logger.info(...)`) to log messages to the output of vscode-neovim.
+- JSON serializable values (primitives and simple objects) can be returned and will be automatically serialized then
+  deserialized to an equivalent lua value. If the return value is not JSON serializable then an error will be raised.
+- `globalThis['some_name'] = ...` can be used to persist values between calls.
+
+Parameters:
+
+- `code` (string): The javascript to execute.
+- `opts` (table): Map of optional parameters:
+    - `args` (any): a value to make available as the `args` variable in javascript. Can be a single value such as a
+      string or a table of multiple values.
+- `timeout` (number): The number of milliseconds to wait for the evaluation to complete before cancelling. By default
+  there is no timeout.
+
+Returns:
+
+- The result of executing the provided code.
+
+Examples:
+
+```lua
+local current_file = vscode.eval("return vscode.window.activeTextEditor.document.fileName")
+local current_tab_is_pinned = vscode.eval("return vscode.window.tabGroups.activeTabGroup.activeTab.isPinned")
+vscode.eval("await vscode.env.clipboard.writeText(args.text)", { args = { text = "some text" } })
+```
+
+### vscode.eval_async(code[, opts])
+
+Like `vscode.eval()` but returns immediately and evaluates in the background instead.
+
+Parameters:
+
+- `code` (string): The javascript to execute.
+- `opts` (table): Map of optional parameters:
+    - `args` (any): a value to make available as the `args` variable in javascript. Can be a single value such as a
+      string or a table of multiple values.
+    - `callback`: Function to handle the eval result. Must have this signature: `function(err: string|nil, ret: any)`:
+        - `err` is the error message, if any
+        - `ret` is the result
+        - If no callback is provided, error will be shown as a VSCode notification.
+
+### vscode.with_insert(callback[, ms])
+
+Perform operations in insert mode. If in visual mode, this function will **preserve the selection** after switching to
+insert mode.
+
+Parameters:
+
+- `callback` (function): Callback function to run after switching to insert mode
+- `ms` (number, optional): Milliseconds to defer the callback. Defaults to 30.
+
+Example: make `editor.action.addSelectionToNextFindMatch` work correctly in any mode.
+
+```lua
+vim.keymap.set({ "n", "x", "i" }, "<C-d>", function()
+  vscode.with_insert(function()
+    vscode.action("editor.action.addSelectionToNextFindMatch")
+  end)
+end)
+```
+
+![select-next](https://github.com/vscode-neovim/vscode-neovim/assets/47070852/5a93c87e-626a-4a70-a9ef-5084f747c7ef)
+
+Example: make "editor.action.refactor" work correctly on the selection and support snippet manipulation after entering
+VSCode snippet mode.
+
+```lua
+vim.keymap.set({ "n", "x" }, "<leader>r", function()
+  vscode.with_insert(function()
+    vscode.action("editor.action.refactor")
+  end)
+end)
+```
+
+![refactor](https://github.com/vscode-neovim/vscode-neovim/assets/47070852/1c436b76-5c0b-42a7-8eb4-6f149761dd3c)
+
+### Builtin module overrides
+
+1. [`vim.ui`](/runtime/vscode/ui.lua): use VSCode's UI components.
+2. [`vim.lsp.buf`](/runtime/vscode/lsp/buf.lua): execute corresponding VSCode LSP commands.
+
+### VimScript
+
+> **Note:** Since 1.0.0, vimscript functions are deprecated. Use the [Lua](#%EF%B8%8F-api) api instead.
+
+- `VSCodeNotify()`/`VSCodeCall()`: deprecated, use [Lua](#%EF%B8%8F-api) `require('vscode').call()` instead.
+- `VSCodeNotifyRange()`/`VSCodeCallRange()`: deprecated, use [Lua](#%EF%B8%8F-api)
+  `require('vscode').call(…, {range:…})` instead.
+- `VSCodeNotifyRangePos()`/`VSCodeCallRangePos()`: deprecated, use [Lua](#%EF%B8%8F-api)
+  `require('vscode').call(…, {range:…})` instead.
+
+You can also use `v:lua.require("vscode")` to access the API from VimScript.
+
+## ⌨️ Keybindings (shortcuts)
+
+There are three types of default/user keybindings:
+
+- **Neovim keybindings**: These are the keybindings that are defined in the extension's vimscript files or the user's
+  `init.vim` file. These provide code navigation, buffer management, and other neovim-specific overrides.
+- **VSCode keybindings**: These are the keybindings that are defined in the extension's `package.json` or the user's
+  `keybindings.json` file. These provide the ability to interact with VSCode's built-in features, and are used to make
+  VSCode more Vim-like.
+- **VSCode passthrough keybindings**: These are the keybindings that are defined in the extension's `package.json` or
+  the user's `keybindings.json` file, but simply pass the keypress through to Neovim. These are used to allow Neovim to
+  handle certain keypresses that would otherwise be handled by VSCode.
+
+This document only mentions some special cases, it is not an exhaustive list of keybindings and commands. Use VSCode and
+Nvim features to see documentation and all defined shortcuts:
+
+- Run the `Preferences: Open Keyboard Shortcuts` vscode command and search for "neovim" to see all vscode and
+  passthrough keybindings.
+- Use the Nvim `:help` command to see the documentation for a given neovim command or keybinding. For example try
+  `:help :split` or `:help zo`.
+    - Note that `:help` for `<C-…>` bindings is spelled `CTRL-…`. For example to see the help for `<c-w>`, run
+      `:help CTRL-W`.
+- Search the online Nvim documentation: <https://neovim.io/doc/user/>
+- Reference the VSCode docs:
+    - Key Bindings: https://code.visualstudio.com/docs/getstarted/keybindings
+    - `"when"` clause: https://code.visualstudio.com/api/references/when-clause-contexts
+
+### Keybinding Passthroughs
+
+Every special (control/alt/non-alphanumerical) keyboard shortcut must be explicitly defined in VSCode to send to neovim.
+By default, only bindings that are used by Neovim by default are sent.
+
+> **Note:** if you want to pass additional control keys without adding a custom passthrough, see below.
+
+To add a custom passthrough, for example <kbd>A-h</kbd> in normal mode, add to your `keybindings.json`:
+
+```jsonc
+{
+    "command": "vscode-neovim.send",
+    // Invoke the binding with this key sequence.
+    "key": "alt+h",
+    // Don't activate during insert mode.
+    // Docs for "when": https://code.visualstudio.com/api/references/when-clause-contexts
+    "when": "editorTextFocus && neovim.mode != insert",
+    // Send this input to Neovim.
+    "args": "<A-h>",
+}
+```
+
+#### Insert mode control keys passthrough
+
+Set by `vscode-neovim.ctrlKeysForInsertMode`.
+
+Default: `["a", "d", "h", "j", "m", "o", "r", "t", "u", "w"]`
+
+#### Normal mode control keys passthrough
+
+Set by `ctrlKeysForNormalMode`.
+
+Default:
+`["a", "b", "d", "e", "f", "h", "i", "j", "k", "l", "m", "o", "r", "t", "u", "v", "w", "x", "y", "z", "/", "]"]`
+
+#### Cmdline mode special keys passthrough
+
+Always enabled.
+
+- Tab, Up, Down
+- Ctrl keys: `<C-h>` `<C-w>` `<C-u>` `<C-n>` `<C-p>` `<C-l>` `<C-g>` `<C-t>`
+- All `<C-r>` prefixed keys
+
+#### Disable passthrough for certain filetypes
+
+Set by `editorLangIdExclusions`.
+
+Disable keybindings defined by this extension in certain filetypes. Please note that this will not affect all
+keybindings.
+
+#### Remove other vscode or passthrough keybindings
+
+If the above configuration flags do not provide enough control, you can remove the keybindings by editing your
+`keybindings.json` or using the VSCode keybindings editor:
+
+![remove keybindings](https://github.com/vscode-neovim/vscode-neovim/assets/47070852/816e9734-bac3-4bbb-ab7f-13bf2e364794)
+
+### Code navigation bindings
+
+| Key                                                         | VSCode Command                                                                                 |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| <kbd>=</kbd> / <kbd>==</kbd>                                | `editor.action.formatSelection`                                                                |
+| <kbd>gh</kbd> / <kbd>K</kbd>                                | `editor.action.showHover`                                                                      |
+| <kbd>gd</kbd> / <kbd>C-]</kbd>                              | `editor.action.revealDefinition` <br/> Also works in vim help.                                 |
+| <kbd>gf</kbd>                                               | `editor.action.revealDeclaration`                                                              |
+| <kbd>gH</kbd>                                               | `editor.action.referenceSearch.trigger`                                                        |
+| <kbd>gO</kbd>                                               | `workbench.action.gotoSymbol`                                                                  |
+| <kbd>C-w</kbd> <kbd>gd</kbd> / <kbd>C-w</kbd> <kbd>gf</kbd> | `editor.action.revealDefinitionAside`                                                          |
+| <kbd>gD</kbd>                                               | `editor.action.peekDefinition`                                                                 |
+| <kbd>gF</kbd>                                               | `editor.action.peekDeclaration`                                                                |
+| <kbd>Tab</kbd>                                              | `togglePeekWidgetFocus` <br/> Switch between peek editor and reference list.                   |
+| <kbd>C-n</kbd> / <kbd>C-p</kbd>                             | Navigate lists, parameter hints, suggestions, quick-open, cmdline history, peek reference list |
+
+> 💡 To specify the default peek mode, modify `editor.peekWidgetDefaultFocus` in your settings.
+
+### Explorer/list navigation bindings
+
+| Key                                 | VSCode Command                  |
+| ----------------------------------- | ------------------------------- |
+| <kbd>j</kbd> or <kbd>k</kbd>        | `list.focusDown/Up`             |
+| <kbd>h</kbd> or <kbd>l</kbd>        | `list.collapse/select`          |
+| <kbd>Enter</kbd>                    | `list.select`                   |
+| <kbd>gg</kbd>                       | `list.focusFirst`               |
+| <kbd>G</kbd>                        | `list.focusLast`                |
+| <kbd>o</kbd>                        | `list.toggleExpand`             |
+| <kbd>C-u</kbd> or <kbd>C-d</kbd>    | `list.focusPageUp/Down`         |
+| <kbd>zo</kbd> or <kbd>zO</kbd>      | `list.expand`                   |
+| <kbd>zc</kbd>                       | `list.collapse`                 |
+| <kbd>zC</kbd>                       | `list.collapseAllToFocus`       |
+| <kbd>za</kbd> or <kbd>zA</kbd>      | `list.toggleExpand`             |
+| <kbd>zm</kbd> or <kbd>zM</kbd>      | `list.collapseAll`              |
+| <kbd> / </kbd> or <kbd>Escape</kbd> | `list.toggleKeyboardNavigation` |
+
+### Explorer file manipulation bindings
+
+| Key          | VSCode Command                                |
+| ------------ | --------------------------------------------- |
+| <kbd>r</kbd> | `renameFile`                                  |
+| <kbd>d</kbd> | `deleteFile`                                  |
+| <kbd>y</kbd> | `filesExplorer.copy`                          |
+| <kbd>x</kbd> | `filesExplorer.cut`                           |
+| <kbd>p</kbd> | `filesExplorer.paste`                         |
+| <kbd>v</kbd> | `explorer.openToSide`                         |
+| <kbd>a</kbd> | `explorer.newFile`                            |
+| <kbd>A</kbd> | `explorer.newFolder`                          |
+| <kbd>R</kbd> | `workbench.files.action.refreshFilesExplorer` |
+
+### Hover widget manipulation bindings
+
+| Key            | VSCode Command                   |
+| -------------- | -------------------------------- |
+| <kbd>K</kbd>   | `editor.action.showHover`        |
+| <kbd>h</kbd>   | `editor.action.scrollLeftHover`  |
+| <kbd>j</kbd>   | `editor.action.scrollDownHover`  |
+| <kbd>k</kbd>   | `editor.action.scrollUpHover`    |
+| <kbd>l</kbd>   | `editor.action.scrollRightHover` |
+| <kbd>gg</kbd>  | `editor.action.goToTopHover`     |
+| <kbd>G</kbd>   | `editor.action.goToBottomHover`  |
+| <kbd>C-f</kbd> | `editor.action.pageDownHover`    |
+| <kbd>C-b</kbd> | `editor.action.pageUpHover`      |
+
+## 📟 Neovim Commands
+
+Default commands and bindings are available for file/scroll/window/tab management.
+
+#### File management
+
+See [vscode-file-commands.vim](/runtime/vscode/overrides/vscode-file-commands.vim) for file commands reference.
+
+The extension aliases various Nvim commands (`:edit`, `:enew`, `:find`, `:quit`, etc.) to equivalent vscode commands.
+Also their normal-mode equivalents (where applicable) such as <kbd>C-w q</kbd>, etc.
+
+#### Tab management
+
+See [vscode-tab-commands.vim](/runtime/vscode/overrides/vscode-tab-commands.vim) for tab commands reference.
+
+The extension aliases various Nvim tab commands (`:tabedit`, `:tabnew`, `:tabfind`, `:tabclose`, `:tabnext`,
+`:tabprevious`, `:tabfirst`, `:tablast`) to equivalent vscode commands. Also their normal-mode equivalents (where
+applicable) such as <kbd>gt</kbd>, etc.
+
+#### Buffer/window management
+
+See [vscode-window-commands.vim](/runtime/vscode/overrides/vscode-window-commands.vim) for file commands reference.
+
+The extension aliases various Nvim buffer/window commands (`:split`, `:vsplit`, `:new`, `:vnew`, `:only`) to equivalent
+vscode commands. Also their normal-mode equivalents (where applicable) such as <kbd>C-w s</kbd>, etc.
+
+> 💡 Split size distribution is controlled by `workbench.editor.splitSizing` setting. By default, it's `distribute`,
+> which is equal to vim's `equalalways` and `eadirection = 'both'` (default).
+
+To use VSCode command 'Increase/decrease current view size' instead of separate bindings for width and height:
+
+- `workbench.action.increaseViewSize`
+- `workbench.action.decreaseViewSize`
+
+<details>
+<summary>Copy this into init.vim</summary>
+
+```vim
+function! s:manageEditorSize(...)
+    let count = a:1
+    let to = a:2
+    for i in range(1, count ? count : 1)
+        call VSCodeNotify(to ==# 'increase' ? 'workbench.action.increaseViewSize' : 'workbench.action.decreaseViewSize')
+    endfor
+endfunction
+
+" Sample keybindings. Note these override default keybindings mentioned above.
+nnoremap <C-w>> <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
+xnoremap <C-w>> <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
+nnoremap <C-w>+ <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
+xnoremap <C-w>+ <Cmd>call <SID>manageEditorSize(v:count, 'increase')<CR>
+nnoremap <C-w>< <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
+xnoremap <C-w>< <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
+nnoremap <C-w>- <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
+xnoremap <C-w>- <Cmd>call <SID>manageEditorSize(v:count, 'decrease')<CR>
+```
+
+</details>
+
+## 🎨 Highlights
+
+There are two ways to customize highlight colors:
+
+1. Set colors in nvim
+
+    **Note**: Due to the support for the `syntax` option requiring processing of syntax highlights, all built-in
+    highlight groups may be overridden or cleared. Therefore, please do not link any highlights to the built-in
+    highlight groups.
+
+2. Set colors in vscode
+
+    - [vscode-neovim.highlightGroups.highlights](https://github.com/vscode-neovim/vscode-neovim/blob/2657c4506b3dffe0d069db2891e30cebd963c2be/package.json#L160C1-L202C19)
+    - [ThemeColor](https://code.visualstudio.com/api/references/theme-color)
+
+## 🧰 Developing
+
+Please see [CONTRIBUTING.md](CONTRIBUTING.md) for details on how to contribute to this project.
+
+## ❤️ Credits & External Resources
+
+- [vim-altercmd](https://github.com/kana/vim-altercmd) - Used for rebinding default commands to call VSCode command.
+- [neovim nodejs client](https://github.com/neovim/node-client) - NodeJS library for communicating with Neovim.
+- [VSCodeVim](https://github.com/VSCodeVim/Vim) - Used for various inspiration.
